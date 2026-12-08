@@ -1,0 +1,12 @@
+{
+  "permissions": {
+    "allow": [
+      "Read(//c/Program Files/**)",
+      "Bash(winget --version)",
+      "Bash(winget install *)",
+      "Bash(curl -sS -I -A \"Mozilla/5.0 \\(Windows NT 10.0; Win64; x64\\) AppleWebKit/537.36 \\(KHTML, like Gecko\\) Chrome/131.0 Safari/537.36\" --max-time 30 https://download.blender.org/release/Blender5.3/blender-5.3.0-windows-x64.msi)",
+      "Bash(curl -sS -I -A \"Mozilla/5.0\" --max-time 30 https://mirrors.ustc.edu.cn/blender/release/Blender5.3/blender-5.3.0-windows-x64.msi)",
+      "Bash"
+    ]
+  }
+}

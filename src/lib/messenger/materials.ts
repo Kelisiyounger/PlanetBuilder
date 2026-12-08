@@ -6,6 +6,7 @@ import {
 	type Texture,
 	Vector3
 } from 'three';
+import { sharedEnvUniforms } from './environment';
 import {
 	atlasFragmentShader,
 	atlasVertexShader,
@@ -39,6 +40,7 @@ export function createMessengerMaterials(
 
 	const atlasMaterial = new ShaderMaterial({
 		uniforms: {
+			...sharedEnvUniforms,
 			tAtlas: { value: atlas },
 			uLightPosition: { value: light }
 		},
@@ -85,20 +87,14 @@ export function updateMessengerMaterials(materials: MessengerMaterialSet, elapse
 	materials.clouds.uniforms.uTime.value = elapsed;
 }
 
-/**
- * A private copy of the atlas material for the skinned character.
- *
- * `materials.atlas` is shared with the planet and the trees, so it must not be
- * mutated. The atlas shader now uses world-space normals for everything, so no
- * extra define is needed; the character still gets its own material so its
- * uniforms can diverge later.
- */
 export function createCharacterMaterial(materials: MessengerMaterialSet): ShaderMaterial {
 	const material = materials.atlas.clone();
+	material.defines = { ...material.defines, MESSENGER_NO_ID: '' };
 
-	// cloneUniforms() deep-copies, which would give us a second Vector3 the light
-	// updates never reach and a duplicate GPU texture. Point both back at the
-	// originals so setMessengerLight keeps working on this material too.
+	// Rebind shared references that ShaderMaterial.clone() deep-copied.
+	for (const key of Object.keys(sharedEnvUniforms) as Array<keyof typeof sharedEnvUniforms>) {
+		material.uniforms[key] = sharedEnvUniforms[key];
+	}
 	material.uniforms.uLightPosition.value = materials.lightPosition;
 	material.uniforms.tAtlas.value = materials.atlas.uniforms.tAtlas.value;
 

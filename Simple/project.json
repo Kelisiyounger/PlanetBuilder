@@ -1,0 +1,23 @@
+{
+	"contentrating" : "Everyone",
+	"description" : "Polygonal Planet Project - Oskar Stålberg (Web Version)\nIt's using an iframe website to load the original website https://oskarstalberg.com/game/planet/planet.html\n\nMade by Oskar Stålberg \nhttps://twitter.com/OskSta",
+	"file" : "Polygonal Planet Project - Oskar Stålberg.html",
+	"general" : 
+	{
+		"properties" : 
+		{
+			"schemecolor" : 
+			{
+				"order" : 0,
+				"text" : "ui_browse_properties_scheme_color",
+				"type" : "color",
+				"value" : "0 0 0"
+			}
+		}
+	},
+	"preview" : "preview.jpg",
+	"tags" : [ "Game" ],
+	"title" : "Polygonal Planet Project - Oskar Stålberg (Web Version)",
+	"type" : "web",
+	"version" : 0
+}

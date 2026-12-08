@@ -1,5 +1,6 @@
 import {
 	Color,
+	Data3DTexture,
 	HalfFloatType,
 	Mesh,
 	OrthographicCamera,
@@ -40,6 +41,7 @@ void main() {
 
 const infoVertexShader = /* glsl */ `
 #include <common>
+#include <batching_pars_vertex>
 #include <skinning_pars_vertex>
 
 attribute float surfaceId;
@@ -51,11 +53,15 @@ varying float vSurfaceId;
 
 void main() {
 	#include <beginnormal_vertex>
+	#ifdef USE_BATCHING
+		objectNormal = mat3( batchingMatrix ) * objectNormal;
+	#endif
 	#include <skinbase_vertex>
 	#include <skinnormal_vertex>
 	vViewNormal = normalize(normalMatrix * objectNormal);
 
 	#include <begin_vertex>
+	#include <batching_vertex>
 	#include <skinning_vertex>
 
 	// Bind-pose local position: the outline noise should stick to the surface,
@@ -137,6 +143,79 @@ uniform vec3 uDepthRange;
 uniform vec3 uNormalRange;
 uniform float uSmoothMargin;
 uniform float uInfoMinScale;
+
+precision highp sampler3D;
+uniform sampler3D tLUT;
+uniform float uLUTIntensity;
+uniform float uUseLut;
+
+// Ports of the reference lut_default chunk. Scene colour is linear; the LUT
+// is authored in sRGB, so we convert, grade, and output sRGB directly (the
+// canvas is written raw, no renderer output conversion happens on this pass).
+vec3 LUTLinearTosRGB(in vec3 value) {
+	return mix(pow(value.rgb, vec3(0.41666)) * 1.055 - vec3(0.055), value.rgb * 12.92, vec3(lessThanEqual(value.rgb, vec3(0.0031308))));
+}
+
+vec3 apply3DLUTTetrahedralSRGB(vec3 color, sampler3D lutTexture, float lutIntensity) {
+	float lutSize = float(textureSize(lutTexture, 0).x);
+	float scale = lutSize - 1.0;
+	float texelSize = 1.0 / lutSize;
+
+	vec3 col = LUTLinearTosRGB(max(color, vec3(0.0)));
+	vec3 rgb = clamp(col, 0.0, 1.0) * scale;
+	vec3 p = floor(rgb);
+	vec3 f = rgb - p;
+
+	vec3 v1 = (p + 0.5) * texelSize;
+	vec3 v4 = (p + 1.5) * texelSize;
+	vec3 v2, v3;
+	vec3 frac;
+
+	if (f.r >= f.g) {
+		if (f.g > f.b) {
+			frac = f.rgb;
+			v2 = vec3(v4.x, v1.y, v1.z);
+			v3 = vec3(v4.x, v4.y, v1.z);
+		} else if (f.r >= f.b) {
+			frac = f.rbg;
+			v2 = vec3(v4.x, v1.y, v1.z);
+			v3 = vec3(v4.x, v1.y, v4.z);
+		} else {
+			frac = f.brg;
+			v2 = vec3(v1.x, v1.y, v4.z);
+			v3 = vec3(v4.x, v1.y, v4.z);
+		}
+	} else {
+		if (f.b > f.g) {
+			frac = f.bgr;
+			v2 = vec3(v1.x, v1.y, v4.z);
+			v3 = vec3(v1.x, v4.y, v4.z);
+		} else if (f.r >= f.b) {
+			frac = f.grb;
+			v2 = vec3(v1.x, v4.y, v1.z);
+			v3 = vec3(v4.x, v4.y, v1.z);
+		} else {
+			frac = f.gbr;
+			v2 = vec3(v1.x, v4.y, v1.z);
+			v3 = vec3(v1.x, v4.y, v4.z);
+		}
+	}
+
+	vec4 n1 = texture(lutTexture, v1);
+	vec4 n2 = texture(lutTexture, v2);
+	vec4 n3 = texture(lutTexture, v3);
+	vec4 n4 = texture(lutTexture, v4);
+
+	vec4 weights = vec4(1.0 - frac.x, frac.x - frac.y, frac.y - frac.z, frac.z);
+	vec4 result = weights * mat4(
+		vec4(n1.r, n2.r, n3.r, n4.r),
+		vec4(n1.g, n2.g, n3.g, n4.g),
+		vec4(n1.b, n2.b, n3.b, n4.b),
+		vec4(1.0)
+	);
+
+	return mix(col, result.rgb, lutIntensity);
+}
 
 varying vec2 vUv;
 
@@ -276,6 +355,13 @@ void main() {
 	// speckled halo around the contour.
 	vec3 sceneColor = texture2D(tColor, vUv).rgb;
 	sceneColor = mix(sceneColor, uOutlineColor, outlineValue);
+
+	// Colour grade + encode to sRGB (this pass writes the canvas raw).
+	if (uUseLut > 0.5) {
+		sceneColor = apply3DLUTTetrahedralSRGB(sceneColor, tLUT, uLUTIntensity);
+	} else {
+		sceneColor = LUTLinearTosRGB(max(sceneColor, vec3(0.0)));
+	}
 	gl_FragColor = vec4(sceneColor, 1.0);
 }
 `;
@@ -283,6 +369,8 @@ void main() {
 export type OutlineComposer = {
 	render(): void;
 	resize(): void;
+	/** Attaches the reference 3D colour-grading LUT (`lut.ktx2`). */
+	setLut(texture: Data3DTexture | null): void;
 	dispose(): void;
 };
 
@@ -293,6 +381,11 @@ export function createOutlineComposer(
 ): OutlineComposer {
 	// The direct canvas render is MSAA'd; an offscreen target without samples
 	// aliases the silhouette, and the dotted outline then reads as a pale fringe.
+	// A 1x1x1 stand-in keeps the sampler3D slot valid until the real LUT loads.
+	const placeholderLut = new Data3DTexture(new Uint8Array([0, 0, 0, 255]), 1, 1, 1);
+	placeholderLut.needsUpdate = true;
+	let attachedLut: Data3DTexture | null = null;
+
 	const colorTarget = new WebGLRenderTarget(1, 1, {
 		type: HalfFloatType,
 		depthBuffer: true,
@@ -323,16 +416,19 @@ export function createOutlineComposer(
 			// Tuned for this project's planet scale. The reference planet is
 			// roughly 10x larger, where the fade is (50, 300).
 			uOutlineFade: { value: new Vector2(10, 80) },
-			uOutlineThickness: { value: 3 },
-			uOutlineColor: { value: new Color('#555b60') },
+			uOutlineThickness: { value: 1.0 },
+			uOutlineColor: { value: new Color('#363a3c') },
 			uOutlineScale: { value: 1 },
 			uTime: { value: 0 },
-			uJitter: { value: 0.3 },
+			uJitter: { value: 0.18 },
 			uInfoRange: { value: new Vector3(2e-4, 4e-4, 0.1) },
 			uDepthRange: { value: new Vector3(0.01, 0.2, 0.7) },
 			uNormalRange: { value: new Vector3(1.6, 2.2, 0.9) },
 			uSmoothMargin: { value: 0.2 },
-			uInfoMinScale: { value: 0.6 }
+			uInfoMinScale: { value: 0.6 },
+			tLUT: { value: placeholderLut },
+			uLUTIntensity: { value: 1 },
+			uUseLut: { value: 0 }
 		},
 		vertexShader: fullscreenVertexShader,
 		fragmentShader: outlineFragmentShader
@@ -383,10 +479,26 @@ export function createOutlineComposer(
 		// full geometry as opaque coverage and leave pale halos where the colour
 		// pass is transparent.
 		const hidden: Object3D[] = [];
+		// Meshes with their own info-pass program (billboard leaves) cannot use the
+		// generic override material: it would draw their raw, collapsed geometry.
+		const customInfo: Array<{ mesh: Mesh; material: Material | Material[]; info: Material }> = [];
 		scene.traverse((object) => {
 			const mesh = object as Object3D & { material?: Material | Material[] };
 			const material = mesh.material;
 			if (!material) return;
+			const userData = object.userData as { infoMaterial?: Material; excludeFromInfo?: boolean };
+			if (object.visible && userData.excludeFromInfo) {
+				object.visible = false;
+				hidden.push(object);
+				return;
+			}
+			const info = userData.infoMaterial;
+			if (object.visible && info) {
+				customInfo.push({ mesh: object as Mesh, material, info });
+				object.visible = false;
+				hidden.push(object);
+				return;
+			}
 			const materials = Array.isArray(material) ? material : [material];
 			if (object.visible && materials.some((item) => item?.transparent)) {
 				object.visible = false;
@@ -401,6 +513,35 @@ export function createOutlineComposer(
 		renderer.clear();
 		try {
 			renderer.render(scene, camera);
+
+			if (customInfo.length > 0) {
+				// Second draw into the same target (depth kept) with only the custom
+				// meshes visible and their own info materials.
+				const others: Object3D[] = [];
+				scene.traverse((object) => {
+					if (object.visible && (object as Mesh).isMesh) {
+						object.visible = false;
+						others.push(object);
+					}
+				});
+				for (const entry of customInfo) {
+					entry.mesh.visible = true;
+					entry.mesh.material = entry.info;
+				}
+				scene.overrideMaterial = null;
+				const previousAutoClear = renderer.autoClear;
+				renderer.autoClear = false;
+				try {
+					renderer.render(scene, camera);
+				} finally {
+					renderer.autoClear = previousAutoClear;
+					for (const entry of customInfo) {
+						entry.mesh.material = entry.material;
+						entry.mesh.visible = false;
+					}
+					for (const object of others) object.visible = true;
+				}
+			}
 		} finally {
 			for (const object of hidden) object.visible = true;
 			scene.overrideMaterial = previousOverride;
@@ -419,7 +560,14 @@ export function createOutlineComposer(
 	return {
 		render,
 		resize,
+		setLut(texture) {
+			attachedLut = texture;
+			outlineMaterial.uniforms.tLUT.value = texture ?? placeholderLut;
+			outlineMaterial.uniforms.uUseLut.value = texture ? 1 : 0;
+		},
 		dispose() {
+			attachedLut?.dispose();
+			placeholderLut.dispose();
 			colorTarget.dispose();
 			infoTarget.dispose();
 			infoMaterial.dispose();

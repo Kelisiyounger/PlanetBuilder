@@ -6,7 +6,8 @@ Unofficial learning workspace that mirrors assets, shaders, and scene structure 
 
 ## What this is
 
-- A SvelteKit + Three.js preview with **Intro**, **Gameplay**, and **NPC** scene modes
+- A SvelteKit + Three.js preview with **Intro**, **Gameplay**, **NPC**, **Walk**, **Present**, and a **Game** flow (intro → BEGIN → present walk)
+- A **planet library + editor** at `/editor`: place NPCs/props on the present planet, save/export/import planets, and play them with `?mode=play&planet=<id>`
 - Downloaded reference bundles under `reference/messenger.abeto.co/`
 - Ported/simplified GLSL materials, Draco loaders, and post-processing experiments
 

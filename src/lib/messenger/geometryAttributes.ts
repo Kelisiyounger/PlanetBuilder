@@ -20,6 +20,12 @@ export function ensureTerrainAttributes(geometry: BufferGeometry): void {
 	ensureFloatAttribute(geometry, 'elementId', 0);
 }
 
+/** Converts integer Draco attributes on tree-leaves chunks to float attributes. */
+export function ensureTreeLeavesAttributes(geometry: BufferGeometry): void {
+	ensureFloatAttribute(geometry, 'detail', 0);
+	ensureFloatAttribute(geometry, 'leavescolor', 0);
+}
+
 /**
  * The reference `.drc` files ship authored normals, split at hard edges. Calling
  * `computeVertexNormals()` unconditionally smooths those edges across the whole

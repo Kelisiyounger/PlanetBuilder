@@ -1,6 +1,10 @@
 import { Group, Mesh, type BufferGeometry, type ShaderMaterial } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { ensureNormals, ensureTerrainAttributes } from './geometryAttributes';
+import {
+	ensureNormals,
+	ensureTerrainAttributes,
+	ensureTreeLeavesAttributes
+} from './geometryAttributes';
 import { gameplayGeometryPaths } from './introAssets';
 import { loadBatchedDracoGeometriesWithRig } from './skinGeometry';
 
@@ -12,7 +16,9 @@ import { loadBatchedDracoGeometriesWithRig } from './skinGeometry';
 function mergeBatches(batches: BufferGeometry[]): BufferGeometry[] {
 	if (batches.length <= 1) return batches;
 	const merged = mergeGeometries(batches, false);
-	return merged ? [merged] : batches;
+	if (!merged) return batches;
+	for (const batch of batches) batch.dispose();
+	return [merged];
 }
 
 const terrainChunkCount = 10;
@@ -50,9 +56,12 @@ export async function createTreeLeavesGroup(material: ShaderMaterial): Promise<G
 	leaves.name = 'TreeLeaves';
 
 	for (const [index, geometry] of geometries.entries()) {
+		ensureTreeLeavesAttributes(geometry);
 		ensureNormals(geometry);
 		const mesh = new Mesh(geometry, material);
 		mesh.name = `TreeLeavesBatch${index}`;
+		mesh.userData.infoMaterial = material.userData.infoMaterial;
+		mesh.userData.shadowMaterial = material.userData.shadowMaterial;
 		mesh.castShadow = true;
 		mesh.receiveShadow = true;
 		leaves.add(mesh);

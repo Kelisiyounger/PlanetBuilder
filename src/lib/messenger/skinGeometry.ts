@@ -176,5 +176,8 @@ export async function loadDracoGeometryWithRig(path: string): Promise<BufferGeom
  * yields the same per-batch meshes the reference scene uses.
  */
 export async function loadBatchedDracoGeometriesWithRig(path: string): Promise<BufferGeometry[]> {
-	return splitBatchedGeometry(await loadDracoGeometryWithRig(path));
+	const raw = await loadDracoGeometryWithRig(path);
+	const batches = splitBatchedGeometry(raw);
+	if (batches[0] !== raw) raw.dispose();
+	return batches;
 }

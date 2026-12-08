@@ -6,6 +6,7 @@ import {
 	Group,
 	Mesh,
 	MeshStandardMaterial,
+	NearestFilter,
 	SRGBColorSpace,
 	TextureLoader,
 	Vector3,
@@ -19,7 +20,7 @@ import { loadDracoGeometry } from './loadGeometry';
 import { loadDracoGeometryWithRig } from './skinGeometry';
 import { introTexturePaths, npcGalleryEntries } from './introAssets';
 import { initKtx2Loader } from './loadTextures';
-import { createMessengerMaterials } from './materials';
+import { createCharacterMaterial, createMessengerMaterials } from './materials';
 import { createSkin, createSkinAnimation } from './skinMesh';
 
 export type NpcGalleryBundle = {
@@ -58,8 +59,19 @@ export async function createNpcGalleryGroup(renderer: WebGLRenderer): Promise<Np
 	const textureLoader = new TextureLoader();
 	const atlas = await textureLoader.loadAsync(introTexturePaths.atlas);
 	atlas.colorSpace = SRGBColorSpace;
+	// Reference loads the palette as "srgb-nearest": no filtering across swatches.
+	atlas.magFilter = NearestFilter;
+	atlas.minFilter = NearestFilter;
+	atlas.generateMipmaps = false;
 	const materials = createMessengerMaterials(atlas, atlas);
-	const npcMaterial = materials.atlas;
+	// NPC faces have the same many-surface problem as the avatar; use the
+	// silhouette-only variant so their faces stay clean too.
+	const npcMaterial = createCharacterMaterial(materials);
+	// Only the cloned character material is attached to gallery meshes; dispose
+	// the unused base set shaders so they do not linger in the program cache.
+	materials.atlas.dispose();
+	materials.water.dispose();
+	materials.clouds.dispose();
 
 	const stage = new Group();
 	stage.name = 'NpcStage';
@@ -82,41 +94,51 @@ export async function createNpcGalleryGroup(renderer: WebGLRenderer): Promise<Np
 	const gallery = new Group();
 	gallery.name = 'NpcGallery';
 
-	for (const [index, entry] of npcGalleryEntries.entries()) {
-		let model: BufferGeometry | null = null;
+	const loadedNpcs = await Promise.all(
+		npcGalleryEntries.map(async (entry, index) => {
+			let model: BufferGeometry | null = null;
 
-		try {
-			// The rig loader keeps skinIndex/skinWeight and the bone hierarchy that
-			// the stock loader drops; without it every NPC renders in bind pose.
-			model = await loadDracoGeometryWithRig(entry.model);
-			const [bones, idle] = await Promise.all([
-				loadDracoGeometryWithRig(entry.bones),
-				loadDracoGeometryWithRig(entry.idle)
-			]);
+			try {
+				// The rig loader keeps skinIndex/skinWeight and the bone hierarchy that
+				// the stock loader drops; without it every NPC renders in bind pose.
+				const [rigModel, bones, idle] = await Promise.all([
+					loadDracoGeometryWithRig(entry.model),
+					loadDracoGeometryWithRig(entry.bones),
+					loadDracoGeometryWithRig(entry.idle)
+				]);
+				model = rigModel;
 
-			const mesh = createSkin(model, bones, npcMaterial);
-			mesh.name = entry.name;
-			placeNpcMesh(mesh, model, index, npcGalleryEntries.length);
+				const mesh = createSkin(rigModel, bones, npcMaterial);
+				mesh.name = entry.name;
+				placeNpcMesh(mesh, rigModel, index, npcGalleryEntries.length);
 
-			const clip = createSkinAnimation(`${entry.name}-idle`, idle);
-			const mixer = new AnimationMixer(mesh);
-			if (clip.duration > 0) {
-				mixer.clipAction(clip).play();
-				mixers.push(mixer);
+				const clip = createSkinAnimation(`${entry.name}-idle`, idle);
+				bones.dispose();
+				idle.dispose();
+
+				let mixer: AnimationMixer | null = null;
+				if (clip.duration > 0) {
+					mixer = new AnimationMixer(mesh);
+					mixer.clipAction(clip).play();
+				}
+
+				return { mesh, mixer };
+			} catch (error) {
+				console.warn(`NPC "${entry.name}" skin rig unavailable, using static mesh.`, error);
+				model ??= await loadDracoGeometry(entry.model);
+				const mesh = new Mesh(model, npcMaterial);
+				mesh.name = entry.name;
+				ensureNormals(model);
+				placeNpcMesh(mesh, model, index, npcGalleryEntries.length);
+				return { mesh, mixer: null };
 			}
+		})
+	);
 
-			npcMeshes.push(mesh);
-			gallery.add(mesh);
-		} catch (error) {
-			console.warn(`NPC "${entry.name}" skin rig unavailable, using static mesh.`, error);
-			model ??= await loadDracoGeometry(entry.model);
-			const mesh = new Mesh(model, npcMaterial);
-			mesh.name = entry.name;
-			ensureNormals(model);
-			placeNpcMesh(mesh, model, index, npcGalleryEntries.length);
-			npcMeshes.push(mesh);
-			gallery.add(mesh);
-		}
+	for (const { mesh, mixer } of loadedNpcs) {
+		npcMeshes.push(mesh);
+		gallery.add(mesh);
+		if (mixer) mixers.push(mixer);
 	}
 
 	stage.add(gallery);

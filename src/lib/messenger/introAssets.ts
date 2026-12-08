@@ -4,6 +4,7 @@ export const introGeometryPaths = {
 	trees: '/messenger/geometries/planets/present/intro/trees.drc',
 	clouds: '/messenger/geometries/planets/present/intro/clouds.drc',
 	galaxies: '/messenger/geometries/planets/present/intro/galaxies.drc',
+	titleVertical: '/messenger/geometries/planets/present/intro/title_vertical.drc',
 	button: '/messenger/geometries/planets/present/intro/button.drc'
 } as const;
 
@@ -20,6 +21,15 @@ export const gameplayGeometryPaths = {
 	treeLeavesChunk: (index: number) => `/messenger/geometries/planets/present/tree-leaves_${index}.drc`
 } as const;
 
+/**
+ * Simplified collision meshes for the present planet. The reference game uses
+ * these instead of the visible terrain for character/camera queries.
+ */
+export const gameplayCollisionPaths = Array.from(
+	{ length: 5 },
+	(_, index) => `/messenger/geometries/planets/present/hitmesh_${index}.drc`
+);
+
 export const introTexturePaths = {
 	atlas: '/messenger/images/atlas.png',
 	lut: '/messenger/images/lut.ktx2',
@@ -28,10 +38,13 @@ export const introTexturePaths = {
 	cloudNoise512: '/messenger/images/clouds_noise_512.ktx2',
 	noiseTerrain: '/messenger/images/noises-terrain.ktx2',
 	noiseSimplex: '/messenger/images/noise-simplex-layered-pixellated-highq.ktx2',
-	treeLeaves: '/messenger/images/tree-leaves.ktx2'
+	noiseSimplexBlur: '/messenger/images/noise-simplex-layered-blur-highq.ktx2',
+	galaxy: '/messenger/images/galaxy.ktx2',
+	treeLeaves: '/messenger/images/tree-leaves.ktx2',
+	treeLeavesDetail: '/messenger/images/tree-leaves-detail.ktx2'
 } as const;
 
-export type SceneMode = 'intro' | 'gameplay' | 'npcs' | 'walk';
+export type SceneMode = 'intro' | 'gameplay' | 'npcs' | 'walk' | 'play' | 'game';
 
 /**
  * The third-person avatar. `office-worker` is the only NPC in the bundle that
@@ -56,8 +69,13 @@ export const avatarPaths = {
 	model: '/messenger/geometries/avatar/avatar.drc',
 	bones: '/messenger/geometries/avatar/avatar-bones.drc',
 	idle: '/messenger/geometries/avatar/avatar-idle.drc',
-	// 2026-11 的线上版本已经没有 avatar-walk 了；玩家的移动循环用 avatar-run。
-	walk: '/messenger/geometries/avatar/avatar-run.drc'
+	// 2026-11 的线上版本已经没有 avatar-walk 了；玩家的移动循环用 avatar-run / avatar-sprint。
+	walk: '/messenger/geometries/avatar/avatar-run.drc',
+	sprint: '/messenger/geometries/avatar/avatar-sprint.drc',
+	air: '/messenger/geometries/avatar/avatar-air.drc',
+	// Optional Blender-authored attack clip. The walk rig falls back to a
+	// procedural punch when this file is absent.
+	attack: '/messenger/geometries/avatar/avatar-attack.glb'
 } as const;
 
 /**

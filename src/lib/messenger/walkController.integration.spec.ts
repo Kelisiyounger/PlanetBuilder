@@ -19,11 +19,27 @@ function fakeInput(): WalkInput & { setMove(x: number, z: number): void } {
 		moveZ: 0,
 		lookX: 0,
 		lookY: 0,
+		zoomDelta: 0,
+		sprint: false,
+		isLooking: false,
+		jumpRequested: false,
+		attackRequested: false,
+		interactRequested: false,
 		pointerLocked: true,
 		onLockChange: null,
 		consume() {
 			input.lookX = 0;
 			input.lookY = 0;
+			input.zoomDelta = 0;
+		},
+		consumeJump() {
+			input.jumpRequested = false;
+		},
+		consumeAttack() {
+			input.attackRequested = false;
+		},
+		consumeInteract() {
+			input.interactRequested = false;
 		},
 		setMove(x, z) {
 			input.moveX = x;
@@ -46,7 +62,7 @@ function setup() {
 		input,
 		height: HEIGHT,
 		mixer: null,
-		clips: { idle: null, walk: null }
+		clips: { idle: null, walk: null, air: null, attack: null }
 	});
 	return { collision, input, object, camera, controller };
 }
@@ -126,5 +142,102 @@ describe('walk controller integration', () => {
 		const radius = controller.state.position.distanceTo(collision.center);
 		expect(Number.isFinite(radius)).toBe(true);
 		expect(radius).toBeGreaterThan(1);
+	});
+
+	it('sprints faster than walking when Shift is held', () => {
+		const walkSetup = setup();
+		const walkStart = walkSetup.controller.state.position.clone();
+		walkSetup.input.setMove(0, 1);
+		run(walkSetup.controller, walkSetup.camera, 60);
+		const walkDistance = walkSetup.controller.state.position.distanceTo(walkStart);
+
+		const sprintSetup = setup();
+		const sprintStart = sprintSetup.controller.state.position.clone();
+		sprintSetup.input.setMove(0, 1);
+		sprintSetup.input.sprint = true;
+		run(sprintSetup.controller, sprintSetup.camera, 60);
+		const sprintDistance = sprintSetup.controller.state.position.distanceTo(sprintStart);
+
+		expect(sprintSetup.controller.state.sprinting).toBe(true);
+		expect(sprintDistance).toBeGreaterThan(walkDistance * 1.25);
+	});
+
+	it('jumps cleanly off the surface and honours jump buffering before touchdown', () => {
+		const { controller, camera, input } = setup();
+		// Settle onto ground first.
+		run(controller, camera, 10);
+		expect(controller.state.airOffset).toBe(0);
+
+		input.jumpRequested = true;
+		let peakAir = 0;
+		let framesUntilLand = 0;
+		for (let i = 0; i < 90; i++) {
+			controller.update(1 / 60, camera);
+			peakAir = Math.max(peakAir, controller.state.airOffset);
+			if (i > 4 && controller.state.airOffset === 0) {
+				framesUntilLand = i;
+				break;
+			}
+		}
+
+		expect(peakAir).toBeGreaterThan(0.3);
+		expect(framesUntilLand).toBeGreaterThan(10);
+		expect(framesUntilLand).toBeLessThan(65);
+		expect(controller.state.airOffset).toBe(0);
+
+		// Jump again and buffer a follow-up jump just before landing.
+		input.jumpRequested = true;
+		controller.update(1 / 60, camera);
+		let prevAir = controller.state.airOffset;
+		let buffered = false;
+		let touchedGroundAfterBuffer = false;
+		let relaunched = false;
+		for (let i = 0; i < 90; i++) {
+			controller.update(1 / 60, camera);
+			const air = controller.state.airOffset;
+			const descending = air < prevAir;
+			if (!buffered && descending && air > 0 && air < 0.14) {
+				input.jumpRequested = true;
+				buffered = true;
+			} else if (buffered && air === 0) {
+				touchedGroundAfterBuffer = true;
+			} else if (buffered && air > prevAir && air > 0.15) {
+				relaunched = true;
+				break;
+			}
+			prevAir = air;
+		}
+
+		expect(buffered).toBe(true);
+		expect(touchedGroundAfterBuffer || relaunched).toBe(true);
+		expect(relaunched).toBe(true);
+	});
+
+	it('orbits the spherical camera promptly on look input and gently auto-centers on strafing', () => {
+		const { controller, camera, input } = setup();
+		run(controller, camera, 10);
+
+		const beforeOffset = camera.position.clone().sub(controller.state.position).normalize();
+		// Apply a ~90-degree horizontal drag over 10 frames.
+		for (let i = 0; i < 10; i++) {
+			input.lookX = 35;
+			input.isLooking = true;
+			controller.update(1 / 60, camera);
+		}
+		input.isLooking = false;
+		run(controller, camera, 10);
+
+		const afterOffset = camera.position.clone().sub(controller.state.position).normalize();
+		const angularShift = Math.acos(Math.min(1, Math.max(-1, beforeOffset.dot(afterOffset))));
+		// Spherical follow should track the drag cleanly without linear-speed lag.
+		expect(angularShift).toBeGreaterThan(0.8);
+
+		// Wait past manual-look cooldown, then move laterally without mouse input.
+		run(controller, camera, 65);
+		const yawBefore = controller.state.camYaw;
+		input.setMove(1, 0);
+		run(controller, camera, 45);
+		const yawAfter = controller.state.camYaw;
+		expect(Math.abs(yawAfter - yawBefore)).toBeGreaterThan(0.05);
 	});
 });

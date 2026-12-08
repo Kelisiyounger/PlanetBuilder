@@ -17,8 +17,11 @@ export function loadDracoGeometry(path: string): Promise<BufferGeometry> {
 	return getDracoLoader().loadAsync(path);
 }
 
-export function loadBatchedDracoGeometries(path: string): Promise<BufferGeometry[]> {
-	return getDracoLoader().loadAsync(path).then(splitBatchedGeometry);
+export async function loadBatchedDracoGeometries(path: string): Promise<BufferGeometry[]> {
+	const raw = await getDracoLoader().loadAsync(path);
+	const batches = splitBatchedGeometry(raw);
+	if (batches[0] !== raw) raw.dispose();
+	return batches;
 }
 
 export function disposeDracoLoader(): void {

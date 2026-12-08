@@ -5,15 +5,27 @@ import { avatarAccessoryPaths, avatarPaths, walkCharacterPaths } from './introAs
 import { loadDracoGeometry } from './loadGeometry';
 import { loadDracoGeometryWithRig } from './skinGeometry';
 import { createSkin, createSkinAnimation } from './skinMesh';
+import { createProceduralAttackClip, loadAttackClip } from './attackAnimation';
+import { ATTACK_ENABLED } from './features';
 
-/** The walker is about a third of the intro planet's radius, so it reads clearly. */
-export const CHARACTER_HEIGHT = 1.6;
+/**
+ * The walk/play planet is fitted to 40 units, so a person is a small figure on
+ * the surface. The previous 1.6 made the avatar read as a giant; 1.0 is roughly
+ * 2.5% of the planet diameter.
+ */
+export const CHARACTER_HEIGHT = 1.0;
 
 export type WalkRig = {
 	object: Object3D;
 	skinned: boolean;
 	mixer: AnimationMixer | null;
-	clips: { idle: AnimationClip | null; walk: AnimationClip | null };
+	clips: {
+		idle: AnimationClip | null;
+		walk: AnimationClip | null;
+		sprint: AnimationClip | null;
+		air: AnimationClip | null;
+		attack: AnimationClip | null;
+	};
 	height: number;
 	dispose(): void;
 };
@@ -23,6 +35,9 @@ type RigPaths = {
 	bones: string;
 	idle: string;
 	walk: string;
+	sprint?: string;
+	air?: string;
+	attack?: string;
 };
 
 async function loadSkinnedRig(
@@ -32,11 +47,13 @@ async function loadSkinnedRig(
 	source: 'avatar' | 'office-worker',
 	accessoryPaths: readonly string[] = []
 ): Promise<WalkRig> {
-	const [model, bones, idle, walk, ...accessories] = await Promise.all([
+	const [model, bones, idle, walk, sprint, air, ...accessories] = await Promise.all([
 		loadDracoGeometryWithRig(paths.model),
 		loadDracoGeometryWithRig(paths.bones),
 		loadDracoGeometryWithRig(paths.idle),
 		loadDracoGeometryWithRig(paths.walk),
+		paths.sprint ? loadDracoGeometryWithRig(paths.sprint).catch(() => null) : Promise.resolve(null),
+		paths.air ? loadDracoGeometryWithRig(paths.air).catch(() => null) : Promise.resolve(null),
 		...accessoryPaths.map((path) => loadDracoGeometryWithRig(path))
 	]);
 
@@ -65,9 +82,24 @@ async function loadSkinnedRig(
 	// Always on screen; also avoids a bind-pose bounding sphere culling it.
 	mesh.frustumCulled = false;
 
+	let attack: AnimationClip | null = null;
+	if (ATTACK_ENABLED) {
+		if (paths.attack) {
+			try {
+				attack = await loadAttackClip(paths.attack, mesh.skeleton);
+			} catch (error) {
+				console.warn('Blender attack clip unavailable, using the procedural fallback.', error);
+			}
+		}
+		attack ??= createProceduralAttackClip(mesh.skeleton);
+	}
+
 	const clips = {
 		idle: createSkinAnimation('idle', idle),
-		walk: createSkinAnimation('walk', walk)
+		walk: createSkinAnimation('walk', walk),
+		sprint: sprint ? createSkinAnimation('sprint', sprint) : null,
+		air: air ? createSkinAnimation('air', air) : null,
+		attack
 	};
 	if (!clips.walk || clips.walk.duration <= 0) {
 		console.warn('Walk clip has no duration; the character will not animate.');
@@ -80,10 +112,13 @@ async function loadSkinnedRig(
 		clips,
 		height,
 		dispose() {
+			mesh.skeleton.dispose();
 			body.dispose();
 			bones.dispose();
 			idle.dispose();
 			walk.dispose();
+			sprint?.dispose();
+			air?.dispose();
 			if (!merged) {
 				for (const geometry of accessories) geometry.dispose();
 			}
@@ -136,7 +171,7 @@ export async function createWalkRig(
 		object: mesh,
 		skinned: false,
 		mixer: null,
-		clips: { idle: null, walk: null },
+		clips: { idle: null, walk: null, sprint: null, air: null, attack: null },
 		height,
 		dispose() {
 			model.dispose();

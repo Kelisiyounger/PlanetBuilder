@@ -39,9 +39,137 @@
 - 描边选择性：info pass 写入原站的 `outlineContribution` 遮罩（`sinenoise1(localPos * 4 + surfaceId * ...)` + `step(0.47, ...)`），只绘制部分线段；阴影过渡收窄到 `smoothstep(0.2, 0.4)`。
 - 描边外观：灰色 `#555b60`、粗细 3、时间驱动的轻微抖动；info pass 只渲染不透明物体；地形用负 alpha 标记，关闭逐面 ID 项，只保留轮廓深度，避免每个面都变成点状划痕。
 - 地形属性：改用 `loadDracoGeometryWithRig` + `splitBatchedGeometry` 保留 `surfaceId` / `elementId`，再按 chunk 合并，mesh 数从 667 降到 23。
-- 比例与操作：walk 星球拟合尺寸从 14 调到 40，角色不再像巨人；修正 `frameRight = forward × up`，横向鼠标不再反向。
+- 比例与操作：walk 星球拟合尺寸从 14 调到 40，角色高度从 1.6 调到 1.0（再缩小约 37%）；修正 `frameRight = forward × up`，横向鼠标不再反向（指针锁实测：向右移动，`camYaw` 从 0 增到 0.264）。
 - 描边分通道：info alpha 改为带符号值（`|a|` 为覆盖率，`sign(a)` 为内部线遮罩），外轮廓保持连续、内部 face-id 线保持断续；透明物体不参与 info pass。
+- 新增 **`play` 现世模式**：`createGameplaySceneGroup({ targetSize: 40 })` + `hitmesh_0..4` 碰撞 + 游戏地形/水面/植被材质 + 默认 avatar，可真正在现世星球上行走。
+- 新增 **`game` 游戏流程**：intro 场景内点击 BEGIN，白色淡入后在同一 renderer/scene 中卸载 intro、加载 present walk，不再靠模式按钮重挂载；单 renderer 内完成开场 → 现世的状态切换。
+- 修复角色脸部黑线：avatar/NPC 的 atlas 材质加 `MESSENGER_NO_ID`，颜色 alpha 写负值，描边 pass 跳过 face-id 项，只保留深度轮廓；角色面部不再被逐面 ID 画出黑线。
+- 相机抖动：boom 距离/方向平滑、跟随点平滑、相机位置限速 `3.5 u/s`、up 平滑、四元数 slerp；爬升限速 `2 u/s`，避免台阶把整台相机顶起来。
+- 空气墙：碰撞来自原站 `hitmesh_0..4`（线框与可见地形一致）；旧的纯坡度检查会拒绝路缘/台阶。新增固定台阶高 `STEP_HEIGHT 0.3`，但只对法线接近竖直的表面生效（`dot >= 0.85`）；可行走面要求 `normal·radial >= 0.78`（约 39°），避免角色沿墙面/断崖上爬；暴露 `collisionMeshes` 用于线框调试。
+- 站立姿态与相机速度：角色 `up` 改为径向（不再跟随坡面法线，人物保持直立）；`WALK_SPEED` 1.4→1.1、鼠标灵敏度 0.0022→0.0016、相机限速 3.0，整体镜头运动更慢。
+- 跳跃：Space，`JUMP_SPEED 2.8` / `GRAVITY 10.5`（约 0.37 单位高，实测峰值 0.363）；加载 `avatar-air.drc` 作为空中姿态，落地 crossfade 回 idle/walk；office-worker 回退没有 air clip，保持地面状态。空中仍允许跨过低台阶/栏杆。
+
+### 0.3 星球库与编辑器（MVP）
+
+- 新增 `src/lib/planets/`：`types.ts`（`PlanetDefinition` / `PlanetDecoration`）、`planetStore.ts`（localStorage CRUD、导出/导入）、`planetAssets.ts`（NPC/道具注册表）、`planetDecorations.ts`（球面坐标贴地、NPC 蒙皮/待机动画、道具加载）。
+- 新增 `src/lib/scenes/EditorScene.ts` + `/editor` 路由：轨道视角、点击放置 NPC/道具、选中/缩放/朝向/删除、环境（背景/太阳）编辑。
+- 编辑器保存到 `localStorage['messenger.planets.v1']`，支持新建/复制/删除/导出/导入；`试玩` 跳转 `/?mode=play&planet=<id>`。
+- 游戏 `PresentScene` 接收 `PlanetDefinition`，加载装饰与 NPC mixers，并应用星球环境；已端到端验证：编辑器保存 1 个 NPC → 试玩场景 `decorationsRoot.children = 1`、`npcMixers = 1`。
+- 当前基底仅支持内置 present；程序化基底与 Blender/glTF 基底为后续阶段。
+
+### 0.4 Blender 攻击动画
+
+- `/tools/avatar-export`：把 `avatar.drc` + `avatar-bones.drc` + idle/run/air 导出为 `avatar-reference.glb`（骨骼 `bone_0..21`，3 个动画）。
+- `scripts/blender/attack_animation.py`：Blender 5.0.1 headless 运行，按 `bone_6/7/8/9` 右臂和 `bone_3` 胸腔生成 `attack` 动作，导出 `avatar-attack.glb`（211 KB，attack 有 66 个通道）。
+- 运行时：`F` 攻击；优先加载 `avatar-attack.glb` 并重定向到运行时骨骼，缺失时回退到程序化右拳；提示文案已更新。
+- 备注：winget 升级 Blender 5.3 被 `download.blender.org` 的 Cloudflare 403 拦截；实际使用机器上已安装的 `D:\blender\blender.exe` 5.0.1。
 - 待办：把 LUT 合并进 outline shader；present 星球可行走化；任务与交互。
+
+### 0.3 2026-11-27 实施记录与画面还原审计（次日续做起点）
+
+#### 已完成（P1 单渲染器运行时外壳）
+
+- 新增运行时层（`src/lib/app/`）：
+  - `SceneHost.ts`：统一场景生命周期（`upload → playIn → update / preRender → playOut → dispose`）与递归 GPU 资源释放（覆盖 `BufferGeometry`、`Material`、`ShaderMaterial.uniforms` 贴图、`SkinnedMesh.skeleton`、`BatchedMesh`、`WebGLRenderTarget` + `depthTexture`）。
+  - `transition.ts`：全屏单三角形转场合成器（`uFlash` / `uWipe`）。
+  - `AppController.ts`：全局唯一 `WebGLRenderer`、共享相机/灯光/OrbitControls、描边 composer、转场层与单 RAF 循环，支持竞态取消（`switchToken`）。
+- 新增四个场景宿主类（`src/lib/scenes/`）：`IntroScene.ts`、`GameplayScene.ts`、`NpcGalleryScene.ts`、`PresentScene.ts`（复用于 `walk` / `play` / `game` 现世阶段）。
+- 重构 `src/routes/+page.svelte` 与 `src/lib/messenger/MessengerScene.svelte`：移除 `{#key sceneMode}` 重建逻辑，6 种模式及 `game` 模式 `BEGIN` 流程均在同一 `WebGLRenderer` 内热切换。
+- 修复底层资源与并发：NPC 展台改为 `Promise.all` 并行加载并释放临时 `bones`/`idle` 几何；补齐 `createWalkScene` 幂等释放与 `lut` 贴图释放；修复 `sceneDepthTarget` 按物理绘制缓冲区尺寸（DPR）对齐。
+- 校验状态：`svelte-check` 0 errors / 0 warnings；Vitest 6 文件 48 项单测全绿；本地浏览器实测 6 模式与快速往返切换均正常渲染。
+
+#### 画面还原深度审计结论（对比线上 `messenger.abeto.co` 实机截图与 `App3D-DwM1eiaC.js`）
+
+已抓取线上站与本地构建的 `1280×800` 同视角实机截图并对源码逐行核对，定位出造成当前画面"偏暗发灰、树木光秃、缺少青绿天空与海岸白沫"的 **5 个核心根因**（明天按此顺序直接实施即可）：
+
+1. **色彩空间未做 Linear → sRGB 输出编码 + 缺少 3D LUT 四面体调色（画面发暗发闷的头号根因）**
+   - 原因：`atlas.png`（`SRGBColorSpace`）与 `new Color('#...')` 在 Shader 中均为 **Linear** 空间，原站通过 `outlines` 末尾 `apply3DLUTTetrahedral(sceneColor, tLUT, uLUTIntensity)`（`lut.ktx2` 为 `32×32×32` `Data3DTexture`，`NearestFilter`）+ 后处理最终 `CopyMaterial` 的 `#include <colorspace_fragment>`（`LinearTosRGB`）输出；当前 `src/lib/messenger/outline.ts` 直接将线性值写入屏幕且未接入 `lut.ktx2`，导致所有中间调被压暗约 $x^{2.2}$（草地从鲜绿 `#4a9452` 变成深墨绿 `#16331a`）。
+   - 改动点：`outline.ts` 升级 `GLSL3`，移植 `App3D-DwM1eiaC.js#L5508-L5604` 的 `apply3DLUTTetrahedral` + 输出端 `LUTLinearTosRGB`；描边色对齐原站 `#363a3c`（intro `#373f42`），粗细对齐 `1`。
+   - 顺手修复：`atlas.png` 设为 `NearestFilter` + `generateMipmaps = false`（原站 `"srgb-nearest"`），消除色板边缘采样串色。
+
+2. **树叶材质缺失 Billboard 顶点展开与 `.r` 通道裁剪（导致所有树木只剩光秃树干）**
+   - 原因：`tree-leaves_0..4.drc` 的 Draco `info` 元数据含自定义属性 `centr`、`centr_tree`、`rand`、`leavescolor`、`detail`（原站 `createLeavesMaterial`，`App3D-DwM1eiaC.js#L11010` 附近）。原站顶点着色器以 `centr` 为中心按相机视平面展开公告牌叶片，片元按 `if (texture2D(tTrees, vUv).r > 0.9) discard;` 裁剪并混入 `tree-leaves-detail.ktx2`；当前 `treeLeaves.glsl.ts` 直接用局部 `position` 且按 `leaf.a < 0.35` 裁剪，导致全部树冠缩在星球球心不可见。
+   - 改动点：重写 `src/lib/messenger/treeLeaves.ts` 与 `shaders/treeLeaves.glsl.ts`，并在 `outline.ts` 的 info pass 支持自定义 `userData.infoMaterial`，让树冠同时拥有双色赛璐璐体积与手绘墨线轮廓。
+
+3. **缺少标志性青绿天空球（`#75bdc3`）与扁平薄荷色带描边云带（`#9fe2e0` / `#b9ebea`）**
+   - 原因：当前背景是纯灰蓝色 `#dfe8ec` / `#b8c9cf`；原站 `introScene` 使用纯色天空球 `#75bdc3` + `galaxies.drc` + `title_vertical.drc`（3D 立体 `MES/SEN/GER` 标题），`presentScene`（`App3D-DwM1eiaC.js#L9667-L9712`）使用 `BackSide` 天空球采样 `clouds_noise_512.ktx2`，通过 `step(0.27, noise)` 生成硬边条带云并写入 `alpha = mix(0.01, 1.0, blend)` 让描边通道自动勾出云朵细轮廓。
+   - 改动点：新建 `src/lib/messenger/sky.ts`，接入 `IntroScene`、`GameplayScene`、`PresentScene`，并在 `IntroScene` 补上 `galaxies.drc` 与 `title_vertical.drc`。
+
+4. **缺少天光反弹（`HemisphereLight`）、地面投射阴影与远景雾（`addFog`）+ 海岸湿沙色带**
+   - 原因：原站 `presentScene` 配置 `HemisphereLight("#25577c", "#2f2f2f", 0.7)` 为背光面注入冷蓝灰环境反弹光，并用跟随角色的平行光阴影贴图驱动硬切赛璐璐地面投影（`smoothstep(0.2, 0.4, totalShadow)`），叠加指数雾 `uFogColorNear #93a2bf → uFogColorFar #9ea7b8`（`App3D-DwM1eiaC.js#L6081-L6095`）及地形 `wetMask` 海岸湿沙与 `applyTerrainColor` 草地噪点（`App3D-BLRWK1h9-095.frag#L96-L168`）。
+   - 改动点：在 `AppController` 启用平行光阴影贴图（跟随角色对齐纹素防抖）与半球光环境项，补全 `terrainMaterial.glsl.ts` 与 `messengerMaterials.glsl.ts` 的投影采样、冷色暗部反弹、湿沙带和雾效。
+
+5. **水面与海滩浪花（`water` + `beachfoam_vfx`）缺少硬边泡沫环与退潮湿沙**
+   - 原因：原站 `water`（`App3D-DwM1eiaC.js#L9815-L9897`）根据世界高度差与视线深度差计算 `parabola` 律动白沫带（`step(0.42, foam)`），`beachwavevfx`（`#L10199-L10329`）渲染拍岸白浪与退潮湿沙痕迹；当前仅做了平滑岸边混色。
+   - 改动点：移植原站 `gameplayWater.glsl.ts` 泡沫波纹与独立 `beachFoam` 着色器。
+
+### 0.4 2026-11-28 ~ 11-29 画面还原落地与验收记录
+
+- **3D LUT 四面体调色 + sRGB 输出编码 + 最近邻色板**（`src/lib/messenger/outline.ts`、`AppController.ts`）：接入 `lut.ktx2`（`32×32×32` `Data3DTexture`）与 `apply3DLUTTetrahedralSRGB` + `LUTLinearTosRGB`；`atlas.png` 改为 `NearestFilter` + `generateMipmaps = false`；描边色对齐 `#363a3c`、粗细 `1.0`；`vSurfaceId` 统一改为 `flat varying` 消除建筑墙面插值噪点。
+- **树冠 Billboard 公告牌展开与轮廓/投影双通道**（`src/lib/messenger/treeLeaves.ts`、`shaders/treeLeaves.glsl.ts`、`geometryAttributes.ts`）：基于 `centr` / `centr_tree` / `rand` / `detail` / `leavescolor` 还原双色赛璐璐树冠与 `tree-leaves-detail.ktx2` 细节簇，转换整数 Draco 属性为 `Float32Array` 消除 WebGL2 `GL_INVALID_OPERATION`，并加入近镜头避让（`< 3.85` 裁剪防挡角色）。
+- **青绿天空球与薄荷云带 + 开场立体 `MES/SEN/GER` 标题**（`src/lib/messenger/sky.ts`、`IntroScene.ts`）：还原 `#75bdc3` 天空底色与 `#9fe2e0` / `#b9ebea` 硬边条带云；`game` 模式开场加载 `title_vertical.drc` 渲染奶白双色调立体字块。
+- **实时平行光投影 + 冷蓝天光反弹 + 海岸湿沙 + 指数雾**（`src/lib/messenger/environment.ts`、`terrainMaterial.glsl.ts`、`messengerMaterials.glsl.ts`）：新增 `2048×2048` 纹素对齐防抖 `ShadowPass`（现世模式跟随主角）、`#25577c` / `#2f2f2f` 半球光反弹、`#93a2bf → #9ea7b8` 远景雾及地形 `wetMask` 湿沙色带与 `applyTerrainColor` 草地噪点。
+- **水面律动白沫环与海滩拍岸浪花**（`src/lib/messenger/shaders/gameplayWater.glsl.ts`、`src/lib/messenger/beachFoam.ts`）：移植基于世界高度差与视线深度差的 `parabola` 硬切白沫带及双相位海滩浪花与退潮湿沙。
+- **实机与内存验证**：`svelte-check` 0 errors / 0 warnings；Vitest 7 文件 50 项测试全过；Playwright 实机验证 WebGL 零警告，且 `intro ↔ gameplay` 连续切换 20 次前后 `renderer.info.memory` 保持恒定（`geometries: 6 → 6, textures: 8 → 8`，单 `WebGLRenderer` 实例）。
+
+### 0.5 2026-12-04 水面/海岸叠加层修复
+
+- **根因**：原站把 `water`、`beachwavevfx` 和瀑布放进独立的 `waterScene`，通过 `waterPass` 的 `tScene` / `tSceneInfo` / `tWater` 在主场景之后合成；本仓库却把水面和海滩留在主场景里做普通深度测试。`beachfoam_vfx` 的顶点着色器刻意把网格压进地面 `pos -= normal * 0.0175`，于是绝大部分拍岸浪被地形深度裁掉，只剩一小块；水面本身也被地形深度裁掉，岸边白沫带不完整。
+- **叠加层**：水面与海滩材质改为 `depthTest: false`、`depthWrite: false`，并经 `renderOrder = 2` / `3` 在 opaque pass 末尾绘制；场景深度预渲染时同时隐藏 water / beach，避免它们污染 `tScene` 与 `tSceneInfo`。
+- **海滩着色器**：`setBeachFoamDepth` 把场景深度、颜色、相机矩阵和 `planetScale` 传入 `beachFoam`，补齐原站的 `gradientScene` / `gradientSceneSmall` / 角色接触阴影，并用 `worldHeightDiff < -0.15` 丢弃没有近处场景几何的深水像素，避免奶白泡沫铺满整个海面。
+- **水面着色器**：去掉 `max(0.0, heightDiff)` 的错误截断——它把“水面背后是天空”的负高度差压成 0，使 `fit(..., 1.0, 0.0)` 把整片海都判成浅滩；改为有符号高度差 + 负值显式归零，并加 4 tap 深度平滑、对齐原站的 `0.3 / step(0.42) / 0.15` 泡沫参数。
+- **验证**：`svelte-check` 0 errors / 0 warnings；Vitest 7 文件 50 项通过（浏览器 project 仅因本机未安装 Playwright Chromium 而未启动）；Playwright 截图确认默认现世视角、编辑器轨道视角与海滩近景中水面为干净的青绿色纹理，拍岸白浪与湿沙带覆盖整段海岸，不再出现局部小块或整海奶白斑。临时调试脚本已删除。
+
+### 0.6 2026-12-04 可编辑低多边形星球（第一版）
+
+- **数据模型**：`PlanetBaseDefinition` 从只允许 `{ kind: 'baked', source: 'present' }` 扩展为 `baked | editable`；editable 基底保存 `seed`、`subdivisions` 和逐地块 `levels`，不保存生成后的网格。`normalizePlanet` / `isPlanetDefinition` / 导入导出 / localStorage 均支持两种基底。
+- **生成器** `src/lib/planets/editableTerrain.ts`：icosphere 每个三角面是一个可编辑地块；种子噪声生成初始 level，顶面按 level 径向抬升，相邻地块形成台阶侧壁；水面球壳、按高度/生物群系着色、书签 `tileAtFace` / `editTileLevel`。
+- **可编辑基底** `src/lib/messenger/createEditablePlanet.ts`：生成 `GameplayTerrain` 与水面，构建 `PlanetCollisionIndex`；地块编辑后重建顶面/侧壁几何、碰撞索引，并同步回 `PlanetDefinition.base.levels`。编辑器相机单独拉远，避免可编辑球体占满屏幕。
+- **编辑器**：`/editor` 左侧新增“地形”工具（抬高/压低地块）和“建筑”面板；右侧“星球基底”提供“转为可编辑星球”和“重新生成地形”。新建星球默认使用 editable 基底；现世烘焙星球仍保留，可手动转换。
+- **建筑复用**：`planetAssets` 新增 `building` 类型，从现世 `full_*` 地形文件的 batch 中按 warm 色比例筛选红瓦批次，运行时抽取并归一化为 +Y 向上的 prefab；放置、缩放、朝向、保存/试玩均沿用现有装饰系统。第一版是“地形批次直出”，部分批次更像屋顶/街区切片，后续可继续拆分出完整墙体和门窗。
+- **试玩**：`createWalkScene` 对 editable 基底走独立分支，使用生成地形作为碰撞面，自动选择出生点；角色、相机、NPC/道具/建筑复用原有系统。
+- **验证**：`svelte-check` 983 文件 0 errors / 0 warnings；Vitest 8 文件 53 项通过（浏览器 project 仍因本机缺少 Playwright Chromium 未启动）；Playwright 实测新建→抬高地块→放置红瓦建筑→保存→试玩全链路。第一版地形为三角地块而非原站的 irregular polygon/dual mesh；水面使用简化球壳，尚未接入现世的 `waterPass` 海岸泡沫。
+
+### 0.7 Polygonal Planet 原站逆向
+
+- 目标：`https://oskarstalberg.com/game/planet/planet.html`，Unity **5.3.0f4** WebGL IL2CPP（非 Mono）。
+- 已提取：UnityFS `Build.data`（13.8 MB）、`Build.js`（22.8 MB）、`Build.mem`、`global-metadata.dat`（version 16）；UnityPy 资源清单包含 636 GameObject、329 Mesh、24 Material、41 Shader、136 MonoScript、156 MonoBehaviour。
+- 关键结论：原站使用运行时生成的共享 `GameVert/GameEdge/GameTriangle` 网格、`TileDeformer` 局部变形、`Brush` / `BrushSet` / `HeightMaterial` / `ModuleDealer` 的刷子+模块系统，以及 `FluidSystem` 的水流/云流；建筑不是烘焙在地形里，而是 module 按刷子规则分布。
+- 限制：IL2CPP 将 C# 编译进 asm.js，Build.js 无符号，无法直接恢复 C# 方法体；只能依赖元数据、资源、场景结构与行为观察。
+- 详细报告：`docs/oskar-planet-reverse.md`。提取资源与元数据仅保存在系统临时目录，未进入仓库。
+
+### 0.8 2026-12-04 地表笔刷 + 自动模块（第二版）
+
+- **笔刷数据**：新增 `src/lib/planets/editableBrushes.ts`，定义草地/森林/城镇/沙滩/岩石/冰雪/水域及其 top/side 颜色；`PlanetBaseDefinition.brushes` 按地块保存笔刷，旧星球没有 brushes 时按 level 自动推导。
+- **生成器**：`generateEditableTerrain` 接受/生成 brushes；`buildEditableTerrainGeometry` 顶面与侧壁颜色改为 brush 调色；新增 `paintTileBrush`。
+- **编辑交互**：`EditorScene` 增加 `selectBrush` 与笔刷点击分支；`PlanetEditor` 左侧新增“地表笔刷”面板，选中后点击地块刷地表。
+- **自动模块（ModuleDealer 简化版）**：城镇笔刷按 72% 概率在对应地块生成一个红瓦建筑模块；模块作为普通 `PlanetDecoration` 保存（带 `tile` / `autoBrush` 标记），重新刷同一地块会移除旧自动模块；保存、导出、试玩直接复用现有装饰系统。
+- **验证**：`svelte-check` 984 文件 0 errors / 0 warnings；Vitest 8 文件 54 项通过（浏览器 project 仍因本机缺少 Playwright Chromium 未启动）；Playwright 实测城镇笔刷生成建筑模块、森林笔刷刷地表、保存后 brushes 持久化。
+- **玩法评估**：新增 `docs/gameplay-composability.md`，结论是“Messenger 角色 + 可编辑星球关卡 + 送货任务”是当前最合适的组合；垂直切片约 2–4 周，接近完整 Messenger 核心约 6–10 周。
+
+### 0.9 2026-12-04 P1 送货任务闭环
+
+- **数据**：`PlanetDefinition` 新增可选 `quest`（`PlanetQuestDefinition`：标题、物品、取件 NPC、送达 NPC）；`normalizePlanet` 校验并保留；保存/导出/导入/复制均生效。
+- **编辑器**：右侧新增“送货任务”面板；放置至少两个 NPC 后可一键创建任务，选择取件/送达 NPC，编辑标题和物品；支持重置任务进度和移除任务；删除任务目标 NPC 会同步移除任务。
+- **运行时**：`PresentScene` 每帧检测角色与 NPC 的球面距离；`E` 键交互；取件后进入 `carrying`，送达后进入 `delivered`；任务进程、阶段提示和对话由 `QuestOverlay` 显示；对话按 `E` 继续。
+- **持久化**：任务进度单独存于 `localStorage['messenger.quests.v1']`，按 `planetId:questId` 区分，不随编辑器保存被覆盖。
+- **输入**：`WalkInput` 新增 `E` / `interactRequested` / `consumeInteract`；指针锁定时也可用。
+- **验证**：`svelte-check` 988 文件 0 errors / 0 warnings；Vitest 9 文件 56 项通过（浏览器 project 仍因本机缺少 Playwright Chromium 未启动）；Playwright 实测：编辑器放置两个 NPC → 创建任务 → 保存 → 试玩 → 靠近取件 NPC 按 E（`carrying`）→ 靠近送达 NPC 按 E（`delivered`），HUD 任务追踪与对话正常。
+- **限制**：当前每颗星球最多一个任务；没有任务链/奖励/物品栏/对话分支；未做任务点可达性校验；HUD 文案暂为中文硬编码。
+
+### 0.10 2026-12-05 多边形星球重制（Goldberg dual grid）
+
+- **网格重制**：`editableTerrain.ts` 从“每个三角形一个地块”改为细分二十面体的**对偶网格**：每个原始顶点是一个规则的五边形/六边形地块，地块角点是相邻三角形质心，不再做随机抖动。默认 5 级（约 362 个地块），最高 6 级。
+- **消三角扇**：每个地块顶面仍由三角扇组成，但所有顶点写入同一个地块法线，并在可编辑地形材质中关闭 `flatShading`；内部三角扇不再显现。地块边界增加低透明度 `LineSegments`，让同色相邻六边形也能读出来。
+- **柔滑倒角**：每个多边形顶面向内收缩 10%，外圈下沉形成窄倒角带；倒角顶点法线从地块法线平滑过渡到外法线。相邻地块通过倒角 + 顶点平滑衔接，而不是原来的锐利垂直裂缝。悬崖侧壁连接两个地块的**外圈**，因此台地边缘也有圆润过渡。
+- **台阶与顶面**：保留地块 level 台阶；平滑后的种子高度减少孤立尖刺；侧壁使用较柔和的 brush side 色和自定义 cel 材质，避免发黑裂缝。
+- **视觉环境**：可编辑星球改用深色星空 + 月亮（`space.ts`），新增淡蓝 Fresnel 大气壳；现世烘焙星球仍使用原来的薄荷云天空。
+- **水面/海岸**：可编辑水面改为带 Fresnel 和轻微波纹的透明 ShaderMaterial；陆地与水域交界自动生成 `coastFoamGeometry` 白沫带，按时间脉动，随水面/地形一起更新。水面开启 `depthWrite`、泡沫显式 `depthTest`/`depthWrite:false`，避免从星球背面透过海面看到另一侧浪花。
+- **笔刷模块**：森林笔刷自动生成低多边形云杉，城镇笔刷自动生成红瓦小屋；原有 Messenger 红瓦建筑批次仍保留在建筑面板中手动摆放。
+- **现世星球转换**：新增 `bakedToEditable.ts`。点击「转为可编辑星球」时会采样当前现世 hitmesh 的径向半径，按分位数映射水线、海岸、草地、森林、岩石等级，再做一次邻接平滑；保留大致海陆轮廓和环境/装饰/任务，但**不保留**烘焙建筑、道路与原始纹理。
+- **映射修复**：新增 `tileIndexAtFace`，射线命中的顶面三角会映射到稳定的地块索引，自动模块按地块替换，不再按三角面索引重复。
+- **兼容**：旧版可编辑星球的三角形 level 数组长度与新对偶网格不一致时会被忽略，需要在右侧选择 5/6 级细分或重新生成；手动摆放的 NPC/道具/任务会保留，自动模块会在改变细分时清理。
+- **验证**：`svelte-check` 990 文件 0 errors / 0 warnings；Vitest 9 文件 57 项通过（浏览器 project 仍因本机缺少 Playwright Chromium 未启动）；Playwright 实测规则多边形网格、倒角、水面/海岸泡沫、森林树模块、城镇房屋、现世星球采样转换、任务取件/送达均正常。
 
 ---
 

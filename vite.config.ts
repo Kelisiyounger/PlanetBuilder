@@ -1,8 +1,27 @@
+import { existsSync } from 'node:fs';
 import tailwindcss from '@tailwindcss/vite';
 import { defineConfig } from 'vitest/config';
 import { playwright } from '@vitest/browser-playwright';
 import adapter from '@sveltejs/adapter-auto';
 import { sveltekit } from '@sveltejs/kit/vite';
+
+// The Vitest browser project normally needs Playwright's downloaded headless
+// shell. On this Windows machine the installed Chrome is already available, so
+// use it when present; PLAYWRIGHT_CHANNEL=chromium (or another channel) overrides.
+const chromeCandidates = [
+	'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+	'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe'
+];
+const browserChannel =
+	process.env.PLAYWRIGHT_CHANNEL ??
+	(process.platform === 'win32' && chromeCandidates.some((path) => existsSync(path))
+		? 'chrome'
+		: undefined);
+const browserProvider = playwright(
+	browserChannel
+		? { launchOptions: { channel: browserChannel as 'chrome' } }
+		: undefined
+);
 
 export default defineConfig({
 	plugins: [
@@ -30,7 +49,7 @@ export default defineConfig({
 					name: 'client',
 					browser: {
 						enabled: true,
-						provider: playwright(),
+						provider: browserProvider,
 						instances: [{ browser: 'chromium', headless: true }]
 					},
 					include: ['src/**/*.svelte.{test,spec}.{js,ts}'],

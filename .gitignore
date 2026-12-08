@@ -21,6 +21,7 @@ Thumbs.db
 # Editor / agent
 .cursor/
 .opencode/
+.claude/settings.local.json
 
 # Vite
 vite.config.js.timestamp-*

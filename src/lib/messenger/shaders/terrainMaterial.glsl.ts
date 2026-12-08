@@ -1,3 +1,5 @@
+import { MESSENGER_ENV_PARS_GLSL } from '../environment';
+
 export const terrainVertexShader = /* glsl */ `
 attribute float surfaceId;
 attribute float elementId;
@@ -7,7 +9,8 @@ varying vec3 wNormal;
 varying vec3 wPos;
 varying vec3 vWorldNormal;
 varying vec3 vWorldPosition;
-varying float vSurfaceId;
+flat varying float vSurfaceId;
+varying float vViewDist;
 flat varying int vElementId;
 
 void main() {
@@ -21,7 +24,9 @@ void main() {
 	vWorldNormal = normalize(mat3(modelMatrix) * normal);
 	vWorldPosition = worldPosition.xyz;
 
-	gl_Position = projectionMatrix * viewMatrix * worldPosition;
+	vec4 mvPos = viewMatrix * worldPosition;
+	vViewDist = -mvPos.z;
+	gl_Position = projectionMatrix * mvPos;
 }
 `;
 
@@ -33,12 +38,15 @@ uniform sampler2D tNoiseTerrain;
 uniform sampler2D tNoise;
 uniform vec3 uLightPosition;
 
+${MESSENGER_ENV_PARS_GLSL}
+
 varying vec2 vUv;
 varying vec3 wNormal;
 varying vec3 wPos;
 varying vec3 vWorldNormal;
 varying vec3 vWorldPosition;
-varying float vSurfaceId;
+flat varying float vSurfaceId;
+varying float vViewDist;
 flat varying int vElementId;
 
 vec3 rgb2hsv(vec3 c) {
@@ -67,47 +75,73 @@ vec4 triplanar(sampler2D tex, vec3 normal, vec3 pos, float scale) {
 	return x * blend.x + y * blend.y + z * blend.z;
 }
 
+vec3 applyTerrainColor(vec3 norm, vec3 pos, vec3 color) {
+	vec4 triplanarGrass = triplanar(tNoiseTerrain, norm, pos, 0.035);
+	vec3 hsv = rgb2hsv(color);
+	hsv.z -= step(0.7, triplanarGrass.r) * 0.03;
+	hsv.z += step(triplanarGrass.g, 0.8) * 0.05;
+	return hsv2rgb(hsv);
+}
+
 void main() {
 	float surfaceId = vSurfaceId;
 	vec3 worldNormal = normalize(vWorldNormal);
-	vec4 triplanarNoise = triplanar(tNoise, wNormal, wPos * 0.07, 1.0);
+	vec3 localNorm = normalize(wNormal);
+	vec4 triplanarNoise = triplanar(tNoise, localNorm, wPos * 0.4, 1.0);
 	float height = length(wPos);
 	float grassMask = 0.0;
+	float wetMask = 0.0;
 
 	if (vElementId == 1) {
 		grassMask = step(
 			0.15,
-			max(0.0, -triplanarNoise.r * 1.5 + dot(wNormal, normalize(wPos)))
+			max(0.0, -triplanarNoise.r * 1.5 + dot(localNorm, normalize(wPos)))
 				- triplanarNoise.g * 0.35 + 0.1 - triplanarNoise.b * 0.05
 		);
+		wetMask = 1.0 - step(0.334, height * 0.015 + triplanarNoise.g * 0.006);
 
-		float n1 = sin(height * 0.025 + (wNormal.x + wNormal.y + wNormal.z) * 0.05 + (wPos.x + wPos.y + wPos.z) * 1.5);
+		float n1 = sin(height * 0.1 + (localNorm.x + localNorm.y + localNorm.z) * 0.5 + (wPos.x + wPos.y + wPos.z) * 2.0);
 		float striations = texture2D(tNoise, vec2(n1 * 0.01, height * 0.07 - n1 * 0.02)).g;
 		striations = step(0.47, striations + triplanarNoise.r * 0.2 + triplanarNoise.g * 0.05);
-		surfaceId += striations * (1.0 - grassMask) * step(0.25, triplanarNoise.r);
+		surfaceId += striations * (1.0 - grassMask);
+		surfaceId += grassMask * 0.1;
+		surfaceId += wetMask * 0.12;
 	}
 
-	vec2 colorUV = vUv;
-	if (grassMask > 0.5) colorUV = vec2(0.15, 0.95);
+	vec3 baseColor;
+	if (vElementId == 1) {
+		vec2 colorUV = vUv;
+		if (grassMask > 0.5) colorUV = vec2(0.15, 0.95);
+		if (wetMask > 0.5) colorUV = vec2(0.21, 0.54);
+		baseColor = applyTerrainColor(localNorm, wPos, texture2D(tColors, colorUV).rgb);
+	} else {
+		baseColor = texture2D(tColors, vUv).rgb;
+	}
 
-	vec3 color = texture2D(tColors, colorUV).rgb;
-	vec3 colorShadow = rgb2hsv(color);
-	colorShadow.r -= 0.02;
-	colorShadow.b *= 0.5;
+	vec3 colorShadow = rgb2hsv(baseColor);
+	colorShadow.x -= 0.02;
+	colorShadow.z *= 0.5;
 	colorShadow = hsv2rgb(colorShadow);
 
 	vec3 lightDir = normalize(uLightPosition - vWorldPosition);
 	float shade = max(dot(worldNormal, lightDir), 0.0);
-	float shadowCut = smoothstep(0.2, 0.4, shade);
-	color = mix(colorShadow, color, shadowCut);
+	float castShadow = sampleMessengerShadow(vWorldPosition, worldNormal);
+	float totalShadow = shade * castShadow;
+	float shadowCut = smoothstep(0.2, 0.4, totalShadow);
 
-	float terrainDetail = texture2D(tNoiseTerrain, wPos.xz * 0.12).r;
-	color *= 0.92 + terrainDetail * 0.08;
+	vec3 radialUp = normalize(vWorldPosition + vec3(0.0, 1e-5, 0.0));
+	vec3 color = mix(colorShadow, baseColor, shadowCut);
+	color += evalHemisphereBounce(worldNormal, radialUp) * (1.0 - shadowCut * 0.55);
 
-	// Negative alpha marks terrain: the outline pass then skips the per-face id
-	// term for it. The terrain's surface ids vary per vertex, so using them as
-	// face ids turned every facet into a dotted scratch. Its silhouette is
-	// still drawn by the depth term.
-	gl_FragColor = vec4(color, -1.0 - surfaceId * 0.001);
+	applyMessengerFog(color, vViewDist);
+
+	// Terrain uses negative alpha so per-vertex surface ids do not scratch
+	// every low-poly facet; buildings/props in terrain batches (elementId != 1)
+	// keep positive surface ids so architectural creases and road curbs get inked!
+	if (vElementId == 1) {
+		gl_FragColor = vec4(color, -1.0 - surfaceId * 0.001);
+	} else {
+		gl_FragColor = vec4(color, surfaceId * 0.001);
+	}
 }
 `;

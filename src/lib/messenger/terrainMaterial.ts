@@ -1,4 +1,5 @@
-import { Color, RepeatWrapping, ShaderMaterial, type Texture, Vector3 } from 'three';
+import { RepeatWrapping, ShaderMaterial, type Texture, Vector3 } from 'three';
+import { sharedEnvUniforms } from './environment';
 import { terrainFragmentShader, terrainVertexShader } from './shaders/terrainMaterial.glsl';
 
 export function createTerrainMaterial(
@@ -15,6 +16,7 @@ export function createTerrainMaterial(
 	return new ShaderMaterial({
 		name: 'GameplayTerrain',
 		uniforms: {
+			...sharedEnvUniforms,
 			tColors: { value: atlas },
 			tNoiseTerrain: { value: noiseTerrain },
 			tNoise: { value: noise },

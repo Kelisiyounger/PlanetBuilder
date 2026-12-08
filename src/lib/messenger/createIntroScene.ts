@@ -1,4 +1,5 @@
-import { Group, Mesh, SRGBColorSpace, TextureLoader, Vector3 } from 'three';
+import { Group, Mesh, NearestFilter,
+	SRGBColorSpace, TextureLoader, Vector3 } from 'three';
 import type { Texture, WebGLRenderer } from 'three';
 import { ensureNormals } from './geometryAttributes';
 import { loadDracoGeometry } from './loadGeometry';
@@ -53,6 +54,10 @@ export async function loadIntroTextures(renderer: WebGLRenderer): Promise<{
 	// The atlas is a colour palette; without this the shader samples sRGB bytes
 	// as linear and the renderer encodes them again, washing the palette out.
 	atlas.colorSpace = SRGBColorSpace;
+	// Reference loads the palette as "srgb-nearest": no filtering across swatches.
+	atlas.magFilter = NearestFilter;
+	atlas.minFilter = NearestFilter;
+	atlas.generateMipmaps = false;
 	return { atlas, noise };
 }
 

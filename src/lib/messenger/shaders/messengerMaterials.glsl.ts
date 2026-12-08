@@ -1,3 +1,5 @@
+import { MESSENGER_ENV_PARS_GLSL } from '../environment';
+
 export const atlasVertexShader = /* glsl */ `
 attribute float surfaceId;
 
@@ -5,13 +7,11 @@ varying vec2 vUv;
 varying vec3 vNormal;
 varying vec3 vWorldPosition;
 varying vec3 vLightDirection;
-varying float vSurfaceId;
+flat varying float vSurfaceId;
+varying float vViewDist;
 
 uniform vec3 uLightPosition;
 
-// Supplies boneTexture/bindMatrix and getBoneMatrix(); a no-op unless three
-// defined USE_SKINNING, which it does automatically for any material on a
-// SkinnedMesh. Harmless for the planet and trees.
 #include <skinning_pars_vertex>
 
 void main() {
@@ -30,15 +30,15 @@ void main() {
 		#include <skinning_vertex>
 	#endif
 
-	// The fragment shader dots the normal against a WORLD-space light direction,
-	// so the normal must be world-space too. A view-space normal makes the lit
-	// side swim as the camera orbits, which reads as a metallic sheen.
 	vNormal = normalize( mat3( modelMatrix ) * objectNormal );
 
 	vec4 worldPosition = modelMatrix * vec4( transformed, 1.0 );
 	vWorldPosition = worldPosition.xyz;
 	vLightDirection = uLightPosition - worldPosition.xyz;
-	gl_Position = projectionMatrix * viewMatrix * worldPosition;
+
+	vec4 mvPos = viewMatrix * worldPosition;
+	vViewDist = -mvPos.z;
+	gl_Position = projectionMatrix * mvPos;
 }
 `;
 
@@ -48,11 +48,14 @@ precision highp float;
 uniform sampler2D tAtlas;
 uniform vec3 uLightPosition;
 
+${MESSENGER_ENV_PARS_GLSL}
+
 varying vec2 vUv;
 varying vec3 vNormal;
 varying vec3 vWorldPosition;
 varying vec3 vLightDirection;
-varying float vSurfaceId;
+flat varying float vSurfaceId;
+varying float vViewDist;
 
 vec3 rgb2hsv(vec3 c) {
 	vec4 K = vec4(0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0);
@@ -71,17 +74,39 @@ vec3 hsv2rgb(vec3 c) {
 
 void main() {
 	vec3 baseColor = texture2D(tAtlas, vUv).rgb;
-	vec3 colorShadow = hsv2rgb(vec3(rgb2hsv(baseColor).xy, rgb2hsv(baseColor).z * 0.5));
+	// Character eye/mouth sprite UVs live outside [0,1]; render clean dark ink eyes.
+	if (vUv.y > 1.0) {
+		baseColor = vec3(0.08, 0.07, 0.09);
+	}
+
+	vec3 colorShadow = rgb2hsv(baseColor);
+	colorShadow.x -= 0.02;
+	colorShadow.z *= 0.5;
+	colorShadow = hsv2rgb(colorShadow);
 
 	vec3 normal = normalize(vNormal);
 	vec3 lightDir = normalize(vLightDirection);
 	float shade = max(dot(normal, lightDir), 0.0);
-	float shadow = 1.0 - step(0.4, shade);
+	float castShadow = sampleMessengerShadow(vWorldPosition, normal);
+	float totalShadow = shade * castShadow;
 
-	vec3 color = mix(baseColor, colorShadow, shadow * 0.85);
-	// Alpha is a face/surface id for the outline pass, not opacity. Keeping it
-	// small makes the id difference cross the outline threshold at each face.
-	gl_FragColor = vec4(color, vSurfaceId * 0.001);
+	#ifdef MESSENGER_NO_ID
+		float shadowCut = smoothstep(0.12, 0.18, totalShadow);
+	#else
+		float shadowCut = smoothstep(0.2, 0.4, totalShadow);
+	#endif
+
+	vec3 radialUp = normalize(vWorldPosition + vec3(0.0, 1e-5, 0.0));
+	vec3 color = mix(colorShadow, baseColor, shadowCut);
+	color += evalHemisphereBounce(normal, radialUp) * (1.0 - shadowCut * 0.6);
+
+	applyMessengerFog(color, vViewDist);
+
+	#ifdef MESSENGER_NO_ID
+		gl_FragColor = vec4(color, -1.0 - vSurfaceId * 0.001);
+	#else
+		gl_FragColor = vec4(color, vSurfaceId * 0.001);
+	#endif
 }
 `;
 
